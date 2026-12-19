@@ -2,7 +2,9 @@
  * oppi: Pi with tools and a prompt rebuilt from the Harness Leaderboard trajectory findings.
  *
  * Load with `pi --extension oppi.ts` (or the `oppi` launcher). One self-contained file, so a harness
- * runner only has to upload it. It replaces Pi's four default tools and its system prompt:
+ * runner only has to upload it. It replaces Pi's four default tools and customizes the system prompt
+ * preamble via `systemPromptOptions.customPrompt` (preserving Pi's `<addendum>`, `<project_context>`,
+ * `<skills>`, `<model>`, `<cwd>`, and extension sections):
  *
  *   bash   default timeout, stated in the tool description and in the result; on timeout only the
  *          foreground command is stopped, background jobs (`cmd &`, nohup, setsid, daemons) keep
@@ -44,19 +46,21 @@ const EDIT_SNIPPET_CHARS = 3_000;
 // System prompt
 // ---------------------------------------------------------------------------------------------
 
-export function systemPrompt(cwd: string, contextFiles: { path: string; content: string }[] = []): string {
-	const parts = [
-		`You are oppi, an autonomous coding agent working in a terminal. No one will answer questions: work until the task is fully done, verify the result, then reply with a short summary.
+export function corePrompt(cwd: string): string {
+	return `You are oppi, a coding agent working in a terminal. Work until the task is done, verify the result, then reply with a short summary. Ask the user when a missing decision or preference genuinely blocks you.
 
-Tools: bash, read, edit, write.
+Core tools: bash, read, edit, write (additional tools may be available).
 - bash: each call runs in a fresh shell in ${cwd} (cd does not carry over). A command is stopped after ${DEFAULT_TIMEOUT_S}s unless you pass a larger timeout (seconds). Output over ${MAX_OUTPUT_CHARS} chars keeps its start and end; the full output is saved to a file.
 - Start servers and long jobs in the background: nohup CMD > /tmp/NAME.log 2>&1 & . They keep running after the call returns and after you finish.
-- read: view a file (offset/limit for long ones) or an image.
+- read: view a file (offset/limit for long ones) or an image. Prefer read over cat/sed for examining files.
 - edit: exact-text replacements in one file; put several changes to a file in one call.
 - write: create or overwrite a file.
 
-Use the facts the task and its files give you (dates, versions, paths, data) over your own assumptions.`,
-	];
+Use the facts the task and its files give you (dates, versions, paths, data) over your own assumptions.`;
+}
+
+export function systemPrompt(cwd: string, contextFiles: { path: string; content: string }[] = []): string {
+	const parts = [corePrompt(cwd)];
 	for (const file of contextFiles) parts.push(`Instructions from ${file.path}:\n${file.content}`);
 	parts.push(`Working directory: ${cwd}`);
 	return parts.join("\n\n");
@@ -410,7 +414,12 @@ export default function oppi(pi: ExtensionAPI) {
 	pi.registerTool(editTool(cwd) as any);
 	pi.registerTool(writeTool(cwd) as any);
 	pi.on("before_agent_start", (event: any, ctx: any) => {
-		const options = event.systemPromptOptions ?? {};
-		return { systemPrompt: systemPrompt((options.cwd ?? ctx?.cwd ?? cwd).replace(/\\/g, "/"), options.contextFiles ?? []) };
+		const options = event.systemPromptOptions;
+		const resolvedCwd = (options?.cwd ?? ctx?.cwd ?? cwd).replace(/\\/g, "/");
+		if (options) {
+			options.customPrompt = corePrompt(resolvedCwd);
+			return;
+		}
+		return { systemPrompt: systemPrompt(resolvedCwd, []) };
 	});
 }
